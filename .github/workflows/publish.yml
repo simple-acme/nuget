@@ -1,0 +1,58 @@
+name: Publish NuGet packages
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find packages
+        id: packages
+        shell: bash
+        run: |
+          if [[ -n "$(find . -path './.git' -prune -o -type f -name '*.nupkg' -print -quit)" ]]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No NuGet packages found."
+          fi
+      - uses: actions/setup-dotnet@v4
+        if: steps.packages.outputs.found == 'true'
+        with:
+          dotnet-version: 10.0.x
+      - name: Log in to NuGet.org
+        if: steps.packages.outputs.found == 'true'
+        id: login
+        uses: NuGet/login@v1
+        with:
+          # Configure a NuGet.org trusted publishing policy for this workflow.
+          # Set this repository variable to the NuGet.org account's profile name.
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish packages to NuGet.org
+        if: steps.packages.outputs.found == 'true'
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        shell: bash
+        run: |
+          mapfile -d '' -t packages < <(find . -path './.git' -prune -o -type f -name '*.nupkg' -print0)
+          if (( ${#packages[@]} == 0 )); then
+            echo "No NuGet packages found."
+            exit 0
+          fi
+          if [[ -z "$NUGET_API_KEY" ]]; then
+            echo "::error::NuGet login did not provide an API key."
+            exit 1
+          fi
+          for package in "${packages[@]}"; do
+            dotnet nuget push "$package" \
+              --source https://api.nuget.org/v3/index.json \
+              --api-key "$NUGET_API_KEY" \
+              --skip-duplicate
+          done
